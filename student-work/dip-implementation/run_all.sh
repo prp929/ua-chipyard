@@ -23,6 +23,12 @@ for cfg in "${CONFIGS[@]}"; do
           /workspace/chipyard/student-work/dip-implementation/benchmarks/thrash.riscv \
           > "$OUT/thrash_${cfg}.log" 2>&1
     fi
+    if [ -f /workspace/chipyard/student-work/dip-implementation/benchmarks/cache_suite.riscv ]; then
+        echo "[$(date +%T)] Running cache_suite.riscv on $cfg..."
+        ./simulator-chipyard.harness-$cfg \
+          /workspace/chipyard/student-work/dip-implementation/benchmarks/cache_suite.riscv \
+          > "$OUT/cache_suite_${cfg}.log" 2>&1
+    fi
 done
 echo "=========================================="
 echo "All simulations completed! Results saved to $OUT"
