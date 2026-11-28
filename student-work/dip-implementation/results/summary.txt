@@ -9,6 +9,9 @@ qsort.riscv          218091               173402               173402           
 spmv.riscv           ABORT/ERR            50254                50254                50254               
 vvadd.riscv          3521                 2476                 2476                 2476                
 thrash               257256               345977               294444               295993              
+suite: THRASH_5WAY   ABORT/ERR            158887               152721               146361              
+suite: FIT_4WAY      ABORT/ERR            82033                121698               106077              
+suite: STREAM_512KB  ABORT/ERR            254401               221882               253262              
 ========================================================================================================
 
 ========================================================================================================
@@ -40,3 +43,15 @@ thrash               BaselineConfig               257256             71700
 thrash               EceProjectLRUConfig          345977             71700             
 thrash               EceProjectBIPConfig          294444             71700             
 thrash               EceProjectDIPConfig          295993             71700             
+suite: THRASH_5WAY   BaselineConfig               ABORT/ERR          N/A               
+suite: THRASH_5WAY   EceProjectLRUConfig          158887             20489             
+suite: THRASH_5WAY   EceProjectBIPConfig          152721             20489             
+suite: THRASH_5WAY   EceProjectDIPConfig          146361             20489             
+suite: FIT_4WAY      BaselineConfig               ABORT/ERR          N/A               
+suite: FIT_4WAY      EceProjectLRUConfig          82033              16393             
+suite: FIT_4WAY      EceProjectBIPConfig          121698             16393             
+suite: FIT_4WAY      EceProjectDIPConfig          106077             16393             
+suite: STREAM_512KB  BaselineConfig               ABORT/ERR          N/A               
+suite: STREAM_512KB  EceProjectLRUConfig          254401             32777             
+suite: STREAM_512KB  EceProjectBIPConfig          221882             32777             
+suite: STREAM_512KB  EceProjectDIPConfig          253262             32777             

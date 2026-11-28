@@ -176,13 +176,50 @@ To run against an individual configuration:
   ./run_thrash.sh EceProjectDIPConfig
   ./run_thrash.sh BaselineConfig
 
-2. Run the Full 4-Tier Benchmark Suite:
+RUNNING THE L2 CACHE INSERTION POLICY BENCHMARKS
+------------------------------------------------
+1. Kill any active simulation:
+   pkill -9 -f simulator-chipyard
+
+2. Setup environment:
+   source /workspace/chipyard/env.sh
+
+3. Compile benchmark:
+   cd /workspace/chipyard/student-work/dip-implementation/benchmarks
+   riscv64-unknown-elf-gcc -O2 -static -mcmodel=medany -specs=htif_nano.specs -T htif.ld -o cache_suite.riscv cache_suite.c
+
+4. Run all 3 configurations:
+   cd /workspace/chipyard/student-work/dip-implementation
+   ./run_benchmarks.sh
+
+5. View parsed results:
+   cat results/summary.txt
+
+2. Run the Targeted L2 Cache Suite (Unbuffered Live Output):
+----------------------------------------------------------
+Runs cache_suite.riscv (THRASH_5WAY, FIT_4WAY, STREAM_512KB) across
+EceProjectLRUConfig, EceProjectBIPConfig, and EceProjectDIPConfig with real-time
+terminal streaming via `tee`, then automatically runs parse_results.py:
+  cd /workspace/chipyard/student-work/dip-implementation
+  ./run_benchmarks.sh
+
+Logs are saved to:
+  student-work/dip-implementation/results/cache_suite_<CONFIG>.log
+
+To recompile cache_suite.c after edits (links HTIF symbols for Verilator):
+  source /workspace/chipyard/env.sh
+  cd /workspace/chipyard/student-work/dip-implementation/benchmarks
+  riscv64-unknown-elf-gcc -O2 -static -mcmodel=medany \
+    -specs=htif_nano.specs -T htif.ld \
+    -o cache_suite.riscv cache_suite.c
+
+3. Run the Full 4-Tier Benchmark Suite:
 ---------------------------------------
-Runs mm, qsort, vvadd, spmv, dhrystone, and thrash across all 4 configurations:
+Runs mm, qsort, vvadd, spmv, dhrystone, thrash, and cache_suite across all 4 configurations:
   cd /workspace/chipyard/student-work/dip-implementation
   ./run_all.sh
 
-3. Parse Results:
+4. Parse Results:
 -----------------
 Parses all raw logs in results/ and formats the side-by-side summary table:
   python3 /workspace/chipyard/student-work/dip-implementation/parse_results.py

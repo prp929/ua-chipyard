@@ -62,6 +62,24 @@ for f in files:
     except Exception:
         content = ""
 
+    if bmark == "cache_suite":
+        suite_names = ["THRASH_5WAY", "FIT_4WAY", "STREAM_512KB"]
+        blocks = re.findall(
+            r"Benchmark:\s*(\S+)\s*=+\s*Cycles:\s*(\d+)\s*Instructions:\s*(\d+)",
+            content,
+        )
+        found_map = {name: (cyc, ins) for name, cyc, ins in blocks}
+        for sname in suite_names:
+            sub_bmark = f"suite: {sname}"
+            all_benchmarks.add(sub_bmark)
+            if sname in found_map:
+                cycles, inst = found_map[sname]
+            else:
+                cycles, inst = "ABORT/ERR", "N/A"
+            if cfg_found not in data[sub_bmark] or data[sub_bmark][cfg_found]['cycles'] == "ABORT/ERR":
+                data[sub_bmark][cfg_found] = {'cycles': cycles, 'inst': inst}
+        continue
+
     cycles = "ABORT/ERR"
     inst = "N/A"
 
@@ -92,7 +110,17 @@ for b in all_benchmarks:
         continue
     cleaned_bmarks.add(b)
 
-standard_order = ["dhrystone.riscv", "mm.riscv", "qsort.riscv", "spmv.riscv", "vvadd.riscv", "thrash"]
+standard_order = [
+    "dhrystone.riscv",
+    "mm.riscv",
+    "qsort.riscv",
+    "spmv.riscv",
+    "vvadd.riscv",
+    "thrash",
+    "suite: THRASH_5WAY",
+    "suite: FIT_4WAY",
+    "suite: STREAM_512KB",
+]
 sorted_bmarks = sorted(list(cleaned_bmarks), key=lambda x: (standard_order.index(x) if x in standard_order else 999, x))
 
 
