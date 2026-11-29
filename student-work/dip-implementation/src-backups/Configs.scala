@@ -43,7 +43,9 @@ case class InclusiveCacheParams(
   bufInnerExterior: InclusiveCachePortParameters = InclusiveCachePortParameters.flowAD,
   bufOuterInterior: InclusiveCachePortParameters = InclusiveCachePortParameters.full,
   bufOuterExterior: InclusiveCachePortParameters = InclusiveCachePortParameters.none,
-  policy: String = "dip")
+  policy: String = "dip",
+  bipThrottle: Int = 32,
+  leaderSets: Int = 32)
 
 case object InclusiveCacheKey extends Field[InclusiveCacheParams]
 
@@ -87,7 +89,9 @@ class WithInclusiveCache(
       bufInnerExterior,
       bufOuterInterior,
       bufOuterExterior,
-      policy) = p(InclusiveCacheKey)
+      policy,
+      bipThrottle,
+      leaderSets) = p(InclusiveCacheKey)
 
     val l2Ctrl = ctrlAddr.map { addr =>
       InclusiveCacheControlParameters(
@@ -109,7 +113,9 @@ class WithInclusiveCache(
         memCycles = memCycles,
         innerBuf = bufInnerInterior,
         outerBuf = bufOuterInterior,
-        policy = policy),
+        policy = policy,
+        bipThrottle = bipThrottle,
+        leaderSets = leaderSets),
       l2Ctrl))
 
     def skipMMIO(x: TLClientParameters) = {
@@ -162,3 +168,8 @@ class WithInclusiveCacheLRU extends WithInclusiveCachePolicy("lru")
 class WithInclusiveCacheBIP extends WithInclusiveCachePolicy("bip")
 class WithInclusiveCacheDIP extends WithInclusiveCachePolicy("dip")
 
+class WithInclusiveCacheDIPParameters(bipThrottle: Int, leaderSets: Int)
+    extends Config((site, here, up) => {
+  case InclusiveCacheKey =>
+    up(InclusiveCacheKey, site).copy(bipThrottle = bipThrottle, leaderSets = leaderSets)
+})

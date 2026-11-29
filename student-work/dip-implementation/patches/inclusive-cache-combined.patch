@@ -1,0 +1,241 @@
+diff --git a/design/craft/inclusivecache/src/Configs.scala b/design/craft/inclusivecache/src/Configs.scala
+index e01fcdd..2174ea5 100644
+--- a/design/craft/inclusivecache/src/Configs.scala
++++ b/design/craft/inclusivecache/src/Configs.scala
+@@ -42,11 +42,15 @@ case class InclusiveCacheParams(
+   bufInnerInterior: InclusiveCachePortParameters = InclusiveCachePortParameters.fullC,
+   bufInnerExterior: InclusiveCachePortParameters = InclusiveCachePortParameters.flowAD,
+   bufOuterInterior: InclusiveCachePortParameters = InclusiveCachePortParameters.full,
+-  bufOuterExterior: InclusiveCachePortParameters = InclusiveCachePortParameters.none)
++  bufOuterExterior: InclusiveCachePortParameters = InclusiveCachePortParameters.none,
++  policy: String = "dip",
++  bipThrottle: Int = 32,
++  leaderSets: Int = 32)
+ 
+ case object InclusiveCacheKey extends Field[InclusiveCacheParams]
+ 
+ class WithInclusiveCache(
++  nBanks: Int = 1,
+   nWays: Int = 8,
+   capacityKB: Int = 512,
+   outerLatencyCycles: Int = 40,
+@@ -54,17 +58,19 @@ class WithInclusiveCache(
+   hintsSkipProbe: Boolean = false,
+   bankedControl: Boolean = false,
+   ctrlAddr: Option[Int] = Some(InclusiveCacheParameters.L2ControlAddress),
+-  writeBytes: Int = 8
++  writeBytes: Int = 8,
++  policy: String = "dip"
+ ) extends Config((site, here, up) => {
+   case InclusiveCacheKey => InclusiveCacheParams(
+-      sets = (capacityKB * 1024)/(site(CacheBlockBytes) * nWays * up(SubsystemBankedCoherenceKey, site).nBanks),
++      sets = (capacityKB * 1024)/(site(CacheBlockBytes) * nWays * (if (nBanks > 1) nBanks else up(SubsystemBankedCoherenceKey, site).nBanks)),
+       ways = nWays,
+       memCycles = outerLatencyCycles,
+       writeBytes = writeBytes,
+       portFactor = subBankingFactor,
+       hintsSkipProbe = hintsSkipProbe,
+       bankedControl = bankedControl,
+-      ctrlAddr = ctrlAddr)
++      ctrlAddr = ctrlAddr,
++      policy = policy)
+   case SubsystemBankedCoherenceKey => up(SubsystemBankedCoherenceKey, site).copy(coherenceManager = { context =>
+     implicit val p = context.p
+     val sbus = context.tlBusWrapperLocationMap(SBUS)
+@@ -82,7 +88,10 @@ class WithInclusiveCache(
+       bufInnerInterior,
+       bufInnerExterior,
+       bufOuterInterior,
+-      bufOuterExterior) = p(InclusiveCacheKey)
++      bufOuterExterior,
++      policy,
++      bipThrottle,
++      leaderSets) = p(InclusiveCacheKey)
+ 
+     val l2Ctrl = ctrlAddr.map { addr =>
+       InclusiveCacheControlParameters(
+@@ -103,7 +112,10 @@ class WithInclusiveCache(
+         portFactor = portFactor,
+         memCycles = memCycles,
+         innerBuf = bufInnerInterior,
+-        outerBuf = bufOuterInterior),
++        outerBuf = bufOuterInterior,
++        policy = policy,
++        bipThrottle = bipThrottle,
++        leaderSets = leaderSets),
+       l2Ctrl))
+ 
+     def skipMMIO(x: TLClientParameters) = {
+@@ -147,3 +159,17 @@ class WithInclusiveCache(
+     (filter.node, lastLevelNode, None)
+   })
+ })
++
++class WithInclusiveCachePolicy(policy: String) extends Config((site, here, up) => {
++  case InclusiveCacheKey => up(InclusiveCacheKey, site).copy(policy = policy)
++})
++
++class WithInclusiveCacheLRU extends WithInclusiveCachePolicy("lru")
++class WithInclusiveCacheBIP extends WithInclusiveCachePolicy("bip")
++class WithInclusiveCacheDIP extends WithInclusiveCachePolicy("dip")
++
++class WithInclusiveCacheDIPParameters(bipThrottle: Int, leaderSets: Int)
++    extends Config((site, here, up) => {
++  case InclusiveCacheKey =>
++    up(InclusiveCacheKey, site).copy(bipThrottle = bipThrottle, leaderSets = leaderSets)
++})
+diff --git a/design/craft/inclusivecache/src/Directory.scala b/design/craft/inclusivecache/src/Directory.scala
+index b82011a..1ee6bf6 100644
+--- a/design/craft/inclusivecache/src/Directory.scala
++++ b/design/craft/inclusivecache/src/Directory.scala
+@@ -24,7 +24,7 @@ import freechips.rocketchip.diplomacy._
+ import freechips.rocketchip.tilelink._
+ import MetaData._
+ import chisel3.experimental.dataview._
+-import freechips.rocketchip.util.DescribedSRAM
++import freechips.rocketchip.util.{DescribedSRAM, TrueLRU}
+ 
+ class DirectoryEntry(params: InclusiveCacheParameters) extends InclusiveCacheBundle(params)
+ {
+@@ -111,15 +111,17 @@ class Directory(params: InclusiveCacheParameters) extends Module
+   val tag = params.dirReg(RegEnable(io.read.bits.tag, ren), ren1)
+   val set = params.dirReg(RegEnable(io.read.bits.set, ren), ren1)
+ 
+-  // Compute the victim way in case of an evicition
+-  val victimLFSR = random.LFSR(width = 16, params.dirReg(ren))(InclusiveCacheParameters.lfsrBits-1, 0)
+-  val victimSums = Seq.tabulate(params.cache.ways) { i => ((1 << InclusiveCacheParameters.lfsrBits)*i / params.cache.ways).U }
+-  val victimLTE  = Cat(victimSums.map { _ <= victimLFSR }.reverse)
+-  val victimSimp = Cat(0.U(1.W), victimLTE(params.cache.ways-1, 1), 1.U(1.W))
+-  val victimWayOH = victimSimp(params.cache.ways-1,0) & ~(victimSimp >> 1)
+-  val victimWay = OHToUInt(victimWayOH)
+-  assert (!ren2 || victimLTE(0) === 1.U)
+-  assert (!ren2 || ((victimSimp >> 1) & ~victimSimp) === 0.U) // monotone
++  // --------------------------------------------------------------------------
++  // Stage 1: TrueLRU Replacement & Touch Logic
++  // --------------------------------------------------------------------------
++  val lru_logic = new TrueLRU(params.cache.ways)
++  val lru_state = RegInit(VecInit(Seq.fill(params.cache.sets)(0.U(lru_logic.nBits.W))))
++
++  // Read current set's recency state and derive victim way
++  val current_lru_state = lru_state(set)
++  val lru_victim_way = lru_logic.get_replace_way(current_lru_state)
++  val victimWay = lru_victim_way
++  val victimWayOH = UIntToOH(victimWay, params.cache.ways)
+   assert (!ren2 || PopCount(victimWayOH) === 1.U)
+ 
+   val setQuash = bypass_valid && bypass.set === set
+@@ -132,13 +134,80 @@ class Directory(params: InclusiveCacheParameters) extends Module
+   }.reverse)
+   val hit = hits.orR
+ 
++  val result_hit = hit || (setQuash && tagMatch && bypass.data.state =/= INVALID)
++  val hit_way = Mux(hit, OHToUInt(hits), bypass.way)
++
+   io.result.valid := ren2
+   io.result.bits.viewAsSupertype(chiselTypeOf(bypass.data)) := Mux(hit, Mux1H(hits, ways), Mux(setQuash && (tagMatch || wayMatch), bypass.data, Mux1H(victimWayOH, ways)))
+-  io.result.bits.hit := hit || (setQuash && tagMatch && bypass.data.state =/= INVALID)
+-  io.result.bits.way := Mux(hit, OHToUInt(hits), Mux(setQuash && tagMatch, bypass.way, victimWay))
++  io.result.bits.hit := result_hit
++  io.result.bits.way := Mux(result_hit, hit_way, victimWay)
+ 
+   params.ccover(ren2 && setQuash && tagMatch, "DIRECTORY_HIT_BYPASS", "Bypassing write to a directory hit")
+   params.ccover(ren2 && setQuash && !tagMatch && wayMatch, "DIRECTORY_EVICT_BYPASS", "Bypassing a write to a directory eviction")
+ 
++  // --------------------------------------------------------------------------
++  // Stage 2: BIP & DIP Set Dueling Logic
++  // --------------------------------------------------------------------------
++  val policy = params.micro.policy.toLowerCase
++  val is_pure_lru = (policy == "lru").B
++  val is_pure_bip = (policy == "bip").B
++  val is_dip_mode = (!is_pure_lru && !is_pure_bip)
++
++  val bip_counter = RegInit(0.U(log2Ceil(params.micro.bipThrottle).W))
++
++  // One leader of each policy per equal-sized interval of sets.
++  val leader_interval = params.cache.sets / params.micro.leaderSets
++  val leader_slot_bits = log2Ceil(leader_interval)
++  val leader_slot_mask = (leader_interval - 1).U
++  val leader_slot = set & leader_slot_mask
++  val leader_offset = (set >> leader_slot_bits) & leader_slot_mask
++  val is_lru_set = leader_slot === leader_offset
++  val is_bip_set = leader_slot === (leader_offset ^ leader_slot_mask)
++
++  // 10-bit saturating counter PSEL, initialized to 512
++  val psel = RegInit(512.U(10.W))
++
++  when (is_dip_mode && ren2 && !result_hit) {
++    when (is_lru_set && psel < 1023.U) {
++      psel := psel + 1.U
++    } .elsewhen (is_bip_set && psel > 0.U) {
++      psel := psel - 1.U
++    }
++  }
++
++  // Follower decision & policy selection:
++  // Use BIP when:
++  // - Pure BIP mode
++  // - DIP mode on a dedicated BIP set
++  // - DIP mode on a follower set when psel(9) === 1.U
++  val use_bip = Mux(is_pure_lru, false.B,
++                Mux(is_pure_bip, true.B,
++                Mux(is_lru_set, false.B,
++                Mux(is_bip_set, true.B,
++                psel(9) === 1.U))))
++
++  // Connect recency state updates
++  when (ren2) {
++    when (result_hit) {
++      // On a hit: update recency state promoting hit_way to MRU
++      lru_state(set) := lru_logic.get_next_state(current_lru_state, hit_way)
++    } .otherwise {
++      // On an eviction / insertion:
++      when (use_bip) {
++        bip_counter := bip_counter + 1.U
++        when (bip_counter === (params.micro.bipThrottle - 1).U) {
++          // Insert at MRU once per throttle interval.
++          lru_state(set) := lru_logic.get_next_state(current_lru_state, victimWay)
++        } .otherwise {
++          // Otherwise retain the LRU position.
++          lru_state(set) := current_lru_state
++        }
++      } .otherwise {
++        // TrueLRU insertion: insert at MRU
++        lru_state(set) := lru_logic.get_next_state(current_lru_state, victimWay)
++      }
++    }
++  }
++
+   def json: String = s"""{"clients":${params.clientBits},"mem":"${cc_dir.pathName}","clean":"${wipeDone.pathName}"}"""
+ }
+diff --git a/design/craft/inclusivecache/src/Parameters.scala b/design/craft/inclusivecache/src/Parameters.scala
+index 9f3f918..cb248c6 100644
+--- a/design/craft/inclusivecache/src/Parameters.scala
++++ b/design/craft/inclusivecache/src/Parameters.scala
+@@ -120,11 +120,17 @@ case class InclusiveCacheMicroParameters(
+   portFactor: Int = 4,  // numSubBanks = (widest TL port * portFactor) / writeBytes
+   dirReg:     Boolean = false,
+   innerBuf:   InclusiveCachePortParameters = InclusiveCachePortParameters.fullC, // or none
+-  outerBuf:   InclusiveCachePortParameters = InclusiveCachePortParameters.full)   // or flowAE
++  outerBuf:   InclusiveCachePortParameters = InclusiveCachePortParameters.full,   // or flowAE
++  policy:     String = "dip",
++  bipThrottle: Int = 32,
++  leaderSets: Int = 32)
+ {
+   require (writeBytes > 0 && isPow2(writeBytes))
+   require (memCycles > 0)
+   require (portFactor >= 2) // for inner RMW and concurrent outer Relase + Grant
++  require (Set("lru", "bip", "dip").contains(policy.toLowerCase))
++  require (bipThrottle >= 2 && isPow2(bipThrottle))
++  require (leaderSets > 0 && isPow2(leaderSets))
+ }
+ 
+ case class InclusiveCacheControlParameters(
+@@ -141,6 +147,8 @@ case class InclusiveCacheParameters(
+ {
+   require (cache.ways > 1)
+   require (cache.sets > 1 && isPow2(cache.sets))
++  require (micro.policy.toLowerCase != "dip" ||
++    (cache.sets >= 2 * micro.leaderSets && cache.sets % micro.leaderSets == 0))
+   require (micro.writeBytes <= inner.manager.beatBytes)
+   require (micro.writeBytes <= outer.manager.beatBytes)
+   require (inner.manager.beatBytes <= cache.blockBytes)

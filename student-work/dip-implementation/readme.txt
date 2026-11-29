@@ -2,6 +2,54 @@
 ECE 462/562 PROJECT: 4-TIER L2 CACHE INSERTION POLICY EVALUATION (BASELINE vs. LRU vs. BIP vs. DIP)
 ================================================================================
 
+L2 PARAMETER SWEEP (CURRENT PROCEDURE)
+--------------------------------------------------------------------------------
+From the repository root on the host:
+  docker compose run --rm chipyard
+
+Inside that container:
+  cd /workspace/chipyard
+  source env.sh
+  bash /workspace/student-work/dip-implementation/setup_sweep.sh
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/full --jobs 2
+
+The script builds one simulator per configuration and runs mm, qsort, vvadd,
+spmv, dhrystone, thrash, cache_suite, thrash_new, and the course isp_bench.
+It preserves build and simulation logs, per-run records, a manifest, status.json,
+and summary.csv in the output directory. Failed or missing runs are reported
+and produce a nonzero exit; the CSV compares each workload to same-size LRU and
+matching-throttle BIP when those references are available. Checksums and retired
+instruction counts are checked across configurations where reported.
+
+The 26 configurations comprise 18 DIP combinations (two capacities, three
+throttles and three dedicated-set counts), six BIP combinations and two LRU
+references. Each runs nine executable benchmarks, for 234 simulator runs.
+All use one bank, four ways and 64-byte cache lines: 256 KiB has 1,024 sets
+and 2 MiB has 8,192. DIP allocates 16, 32 or 64 sets to EACH leader policy,
+separately from the total cache geometry. The BIP counter promotes one in
+every 16, 32 or 64 BIP insertions; it is deterministic, not random.
+
+Resume with the same command and output directory. Input hashes and the
+Chipyard revisions must match; completed runs are revalidated from their logs.
+Otherwise use a new output directory. To run a smoke test, add
+  --config L2SweepDIP256T32S32
+or use --prepare-only to compile and check the benchmark binaries. These
+options do not perform the full sweep. Keep the container running while the
+sweep runs: the patched Chipyard sources and simulator builds are temporary,
+while files under /workspace/student-work persist after it exits.
+
+The workloads are unchanged across sizes. In particular thrash_new has 256,
+320 and 512 KiB fixed working sets, so they do not impose equivalent capacity
+pressure on a 2 MiB L2. Its printed 256 KiB label describes its original
+workload assumptions, not the configured L2 capacity. The cache_suite and
+thrash_new workloads are reported separately even when their names match.
+The host volume needs enough free space for the result logs; the hardware
+builds also need substantial container storage and memory.
+
+The older paths and scripts below describe the original fixed 256 KiB sweep;
+use the procedure above for the parameterized experiment.
+
 1. OVERVIEW & OBJECTIVES
 --------------------------------------------------------------------------------
 This project implements and evaluates the Dynamic Insertion Policy (DIP) with 
