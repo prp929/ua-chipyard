@@ -3,11 +3,61 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import sweep
 
 
 class SweepTests(unittest.TestCase):
+    def test_prepare_selected_benchmark_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            binaries = output / "binaries"
+
+            def compile_benchmark(args, log, cwd=None):
+                (binaries / "thrash_new.riscv").touch()
+
+            with patch.object(sweep, "BIN", binaries), \
+                    patch.object(sweep, "command", side_effect=compile_benchmark) as command:
+                benchmarks = sweep.prepare(output, ("thrash_new",))
+            self.assertEqual(benchmarks, {"thrash_new": binaries / "thrash_new.riscv"})
+            self.assertEqual(command.call_count, 1)
+            self.assertIn(sweep.PROJECT / "benchmarks/thrash_new.c", command.call_args.args[0])
+
+    def test_benchmark_selection_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            configs = sweep.configurations()
+            sample = (sweep.PROJECT / "results/cache_suite_EceProjectDIPConfig.log").read_text()
+
+            def create_record(cfg):
+                run = output / "runs" / cfg["name"]
+                run.mkdir(parents=True)
+                log = run / "thrash_new.log"
+                log.write_text(sample, encoding="utf-8")
+                (run / "thrash_new.json").write_text(json.dumps({
+                    "status": "ok", "log_sha256": sweep.sha256(log),
+                    "measurements": sweep.parse_result("thrash_new", sample)}))
+
+            for cfg in configs:
+                create_record(cfg)
+            args = ["sweep.py", "--output", str(output), "--benchmark", "thrash_new"]
+            with patch("sys.argv", args), \
+                    patch.object(sweep, "prepare", return_value={"thrash_new": Path("thrash_new")}) as prepare, \
+                    patch.object(sweep, "identity", return_value={"benchmarks": {"thrash_new": "hash"}}), \
+                    patch.object(sweep, "command") as command:
+                self.assertEqual(sweep.main(), 0)
+                self.assertEqual(sweep.main(), 0)
+            prepare.assert_called_with(output, ("thrash_new",))
+            command.assert_not_called()
+            status = json.loads((output / "status.json").read_text())
+            self.assertEqual(status["expected_runs"], 26)
+            self.assertEqual(status["completed_runs"], 26)
+            with (output / "summary.csv").open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 78)
+            self.assertEqual({row["benchmark"] for row in rows}, {"thrash_new"})
+
     def test_matrix_has_matching_scala_configs(self):
         configs = sweep.configurations()
         self.assertEqual(len(configs), 26)

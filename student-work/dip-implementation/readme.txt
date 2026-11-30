@@ -39,6 +39,18 @@ options do not perform the full sweep. Keep the container running while the
 sweep runs: the patched Chipyard sources and simulator builds are temporary,
 while files under /workspace/student-work persist after it exits.
 
+To run only the new thrash benchmark across all 26 configurations:
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/thrash-new \
+    --jobs 2 --benchmark thrash_new
+
+This runs 26 simulations and records three workload rows per successful
+configuration in summary.csv. It still builds a simulator for each configuration,
+so it can take substantial time. The --benchmark option can be repeated to
+select multiple benchmarks; omit it to run all nine. Use a separate output
+directory for each benchmark selection and resume with the same selection.
+Do not run multiple sweeps simultaneously in the same container.
+
 The workloads are unchanged across sizes. In particular thrash_new has 256,
 320 and 512 KiB fixed working sets, so they do not impose equivalent capacity
 pressure on a 2 MiB L2. Its printed 256 KiB label describes its original

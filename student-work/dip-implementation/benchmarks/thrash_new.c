@@ -121,6 +121,23 @@ static benchmark_result_t measure(uint64_t (*workload)(void))
     return result;
 }
 
+static void print_uint64(uint64_t val)
+{
+    char buf[32];
+    int i = 0;
+    if (val == 0) {
+        printf("0");
+        return;
+    }
+    while (val > 0) {
+        buf[i++] = '0' + (val % 10);
+        val /= 10;
+    }
+    while (i > 0) {
+        putchar(buf[--i]);
+    }
+}
+
 static void print_result(
     const char *name,
     benchmark_result_t result,
@@ -130,25 +147,29 @@ static void print_result(
     printf("Benchmark: %s\n", name);
     printf("====================================\n");
 
-    printf("Cycles:              %llu\n",
-        (unsigned long long)result.cycles);
+    printf("Cycles:              ");
+    print_uint64(result.cycles);
+    printf("\n");
 
-    printf("Instructions:        %llu\n",
-        (unsigned long long)result.instructions);
+    printf("Instructions:        ");
+    print_uint64(result.instructions);
+    printf("\n");
 
-    printf("Memory accesses:     %llu\n",
-        (unsigned long long)accesses);
+    printf("Memory accesses:     ");
+    print_uint64(accesses);
+    printf("\n");
 
-    printf("IPC (x1000):         %llu\n",
-        (unsigned long long)(
-            result.instructions * 1000 / result.cycles));
+    printf("IPC (x1000):         ");
+    print_uint64(result.cycles ? (result.instructions * 1000 / result.cycles) : 0);
+    printf("\n");
 
-    printf("Cycles/access:       %llu\n",
-        (unsigned long long)(
-            result.cycles / accesses));
+    printf("Cycles/access:       ");
+    print_uint64(accesses ? (result.cycles / accesses) : 0);
+    printf("\n");
 
-    printf("Checksum:            %llu\n",
-        (unsigned long long)result.checksum);
+    printf("Checksum:            ");
+    print_uint64(result.checksum);
+    printf("\n");
 }
 
 int main(void)
@@ -203,8 +224,9 @@ int main(void)
         (uint64_t)STREAM_WORDS * NUM_ITERATIONS);
 
     printf("\n====================================\n");
-    printf("FINAL CHECKSUM: %llu\n",
-        (unsigned long long)result_sink);
+    printf("FINAL CHECKSUM: ");
+    print_uint64(result_sink);
+    printf("\n");
     printf("BENCHMARK COMPLETE\n");
     printf("====================================\n");
 

@@ -21,6 +21,7 @@ SIZES = (256, 2048)
 THROTTLES = (16, 32, 64)
 LEADERS = (16, 32, 64)
 STANDARD = ("mm", "qsort", "vvadd", "spmv", "dhrystone")
+BENCHMARKS = STANDARD + ("thrash", "cache_suite", "thrash_new", "isp_bench")
 WORKLOADS = ("THRASH_5WAY", "FIT_4WAY", "STREAM_512KB")
 PHASES = ("gain", "vfilter", "downscale", "bgmodel", "detect")
 
@@ -57,29 +58,31 @@ def command(args, log, cwd=None):
         raise RuntimeError(f"Command exited {result.returncode}; see {log}")
 
 
-def prepare(output):
+def prepare(output, selected=BENCHMARKS):
     BIN.mkdir(parents=True, exist_ok=True)
     build_logs = output / "build"
     build_logs.mkdir(parents=True, exist_ok=True)
     common = ROOT / "toolchains/riscv-tools/riscv-tests/benchmarks/common"
     env = ROOT / "toolchains/riscv-tools/riscv-tests/env"
     compiler = "riscv64-unknown-elf-gcc"
-    command([compiler, "-DPREALLOCATE=1", "-mcmodel=medany", "-static", "-std=gnu99",
-             "-O2", "-ffast-math", "-fno-common", "-fno-builtin-printf",
-             "-fno-tree-loop-distribute-patterns", "-march=rv64gc", "-mabi=lp64d",
-             f"-I{env}", f"-I{common}", "-nostdlib", "-nostartfiles",
-             "-T", common / "test.ld", "-o", BIN / "thrash.riscv",
-             PROJECT / "benchmarks/thrash.c", common / "syscalls.c",
-             common / "crt.S", "-lgcc"], build_logs / "benchmark-thrash.log")
+    if "thrash" in selected:
+        command([compiler, "-DPREALLOCATE=1", "-mcmodel=medany", "-static", "-std=gnu99",
+                 "-O2", "-ffast-math", "-fno-common", "-fno-builtin-printf",
+                 "-fno-tree-loop-distribute-patterns", "-march=rv64gc", "-mabi=lp64d",
+                 f"-I{env}", f"-I{common}", "-nostdlib", "-nostartfiles",
+                 "-T", common / "test.ld", "-o", BIN / "thrash.riscv",
+                 PROJECT / "benchmarks/thrash.c", common / "syscalls.c",
+                 common / "crt.S", "-lgcc"], build_logs / "benchmark-thrash.log")
     for name in ("cache_suite", "thrash_new"):
-        command([compiler, "-O2", "-static", "-mcmodel=medany", "-specs=htif_nano.specs",
-                 "-T", "htif.ld", "-o", BIN / f"{name}.riscv",
-                 PROJECT / "benchmarks" / f"{name}.c"], build_logs / f"benchmark-{name}.log")
-    command(["make", "-C", "/workspace/course/benchmarks", f"OUTDIR={BIN}",
-             BIN / "isp_bench.riscv"], build_logs / "benchmark-isp.log")
-    benchmarks = {name: RISCV_BENCH / f"{name}.riscv" for name in STANDARD}
-    benchmarks.update({name: BIN / f"{name}.riscv"
-                       for name in ("thrash", "cache_suite", "thrash_new", "isp_bench")})
+        if name in selected:
+            command([compiler, "-O2", "-static", "-mcmodel=medany", "-specs=htif_nano.specs",
+                     "-T", "htif.ld", "-o", BIN / f"{name}.riscv",
+                     PROJECT / "benchmarks" / f"{name}.c"], build_logs / f"benchmark-{name}.log")
+    if "isp_bench" in selected:
+        command(["make", "-C", "/workspace/course/benchmarks", f"OUTDIR={BIN}",
+                 BIN / "isp_bench.riscv"], build_logs / "benchmark-isp.log")
+    benchmarks = {name: (RISCV_BENCH if name in STANDARD else BIN) / f"{name}.riscv"
+                  for name in selected}
     for name, path in benchmarks.items():
         if not path.is_file():
             raise RuntimeError(f"Missing benchmark {name}: {path}")
@@ -211,6 +214,8 @@ def main():
                         help="Persistent output directory; reuse to resume an identical sweep")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--config", action="append", help="Run only the named configuration (repeatable)")
+    parser.add_argument("--benchmark", action="append", choices=BENCHMARKS,
+                        help="Run only the named benchmark (repeatable; default: all)")
     parser.add_argument("--prepare-only", action="store_true", help="Compile and verify benchmarks only")
     args = parser.parse_args()
     if args.jobs < 1:
@@ -225,7 +230,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output).free < 100 * 1024 * 1024:
         raise RuntimeError(f"Less than 100 MiB free in {output}")
-    benchmarks = prepare(output)
+    selected = tuple(name for name in BENCHMARKS if not args.benchmark or name in args.benchmark)
+    benchmarks = prepare(output, selected)
     metadata = identity(benchmarks)
     manifest = output / "manifest.json"
     if manifest.exists():
