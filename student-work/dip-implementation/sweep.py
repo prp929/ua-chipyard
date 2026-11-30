@@ -17,7 +17,7 @@ ROOT = Path(os.environ.get("CHIPYARD_ROOT", "/workspace/chipyard"))
 SIM = ROOT / "sims" / "verilator"
 BIN = ROOT / "l2-sweep-binaries"
 RISCV_BENCH = ROOT / ".conda-env/riscv-tools/riscv64-unknown-elf/share/riscv-tests/benchmarks"
-SIZES = (256, 2048)
+SIZES = (256,)
 THROTTLES = (16, 32, 64)
 LEADERS = (16, 32, 64)
 STANDARD = ("mm", "qsort", "vvadd", "spmv", "dhrystone")
@@ -58,7 +58,7 @@ def command(args, log, cwd=None):
         raise RuntimeError(f"Command exited {result.returncode}; see {log}")
 
 
-def prepare(output, selected=BENCHMARKS):
+def prepare(output, selected=BENCHMARKS, thrash_new_iterations=None):
     BIN.mkdir(parents=True, exist_ok=True)
     build_logs = output / "build"
     build_logs.mkdir(parents=True, exist_ok=True)
@@ -75,9 +75,12 @@ def prepare(output, selected=BENCHMARKS):
                  common / "crt.S", "-lgcc"], build_logs / "benchmark-thrash.log")
     for name in ("cache_suite", "thrash_new"):
         if name in selected:
-            command([compiler, "-O2", "-static", "-mcmodel=medany", "-specs=htif_nano.specs",
-                     "-T", "htif.ld", "-o", BIN / f"{name}.riscv",
-                     PROJECT / "benchmarks" / f"{name}.c"], build_logs / f"benchmark-{name}.log")
+            args = [compiler, "-O2", "-static", "-mcmodel=medany", "-specs=htif_nano.specs",
+                    "-T", "htif.ld", "-o", BIN / f"{name}.riscv",
+                    PROJECT / "benchmarks" / f"{name}.c"]
+            if name == "thrash_new" and thrash_new_iterations is not None:
+                args.insert(1, f"-DTHRASH_NEW_NUM_ITERATIONS={thrash_new_iterations}")
+            command(args, build_logs / f"benchmark-{name}.log")
     if "isp_bench" in selected:
         command(["make", "-C", "/workspace/course/benchmarks", f"OUTDIR={BIN}",
                  BIN / "isp_bench.riscv"], build_logs / "benchmark-isp.log")
@@ -95,14 +98,29 @@ def parse_result(benchmark, content):
     if benchmark in ("cache_suite", "thrash_new"):
         if "BENCHMARK COMPLETE" not in content:
             raise ValueError("Missing benchmark completion marker")
-        blocks = re.findall(
-            r"Benchmark:\s*(\S+)\s*=+\s*Cycles:\s*(\d+)\s*"
-            r"Instructions:\s*(\d+).*?Checksum:\s*(\d+)", content, re.S)
-        if len(blocks) != 3 or {row[0] for row in blocks} != set(WORKLOADS):
+        parsed = []
+        blocks = re.finditer(
+            r"Benchmark:\s*(\S+)\s*=+\s*(.*?)(?=\n\s*Benchmark:|\n\s*FINAL CHECKSUM:|$)",
+            content, re.S)
+        for block in blocks:
+            section = block.group(2)
+            cycles = re.search(r"Cycles:\s*(\d+)", section)
+            instructions = re.search(r"Instructions:\s*(\d+)", section)
+            checksum = re.search(r"Checksum:\s*(\d+)", section)
+            l2_hits = re.search(r"L2 hits:\s*(\d+)", section)
+            l2_misses = re.search(r"L2 misses:\s*(\d+)", section)
+            if not cycles or not instructions or not checksum:
+                raise ValueError(f"Missing required metrics for benchmark block {block.group(1)}")
+            parsed.append(dict(
+                workload=f"{benchmark}:{block.group(1)}",
+                cycles=int(cycles.group(1)),
+                instructions=int(instructions.group(1)),
+                checksum=checksum.group(1),
+                l2_hits=int(l2_hits.group(1)) if l2_hits else None,
+                l2_misses=int(l2_misses.group(1)) if l2_misses else None))
+        if len(parsed) != 3 or {row["workload"].split(":", 1)[1] for row in parsed} != set(WORKLOADS):
             raise ValueError("Missing or duplicate cache workload measurements")
-        return [dict(workload=f"{benchmark}:{name}", cycles=int(cycles),
-                     instructions=int(inst), checksum=checksum)
-                for name, cycles, inst, checksum in blocks]
+        return parsed
     if benchmark == "isp_bench":
         checksum = re.search(r"^CHECKSUM,(\d+)\s*$", content, re.M)
         rows = re.findall(r"^(gain|vfilter|downscale|bgmodel|detect)\s+(\d+)\s+(\d+)",
@@ -119,7 +137,8 @@ def parse_result(benchmark, content):
     if not cycles or not instructions:
         raise ValueError("Missing cycle or instruction count")
     return [dict(workload=benchmark, cycles=int(cycles.group(1)),
-                 instructions=int(instructions.group(1)), checksum=None)]
+                 instructions=int(instructions.group(1)), checksum=None,
+                 l2_hits=None, l2_misses=None)]
 
 
 def validate_geometry(config, dts):
@@ -180,7 +199,7 @@ def write_summary(output, configs, benchmarks):
     references = {(row["size_kib"], row["policy"], row["throttle"], row["workload"]): row
                   for row in rows if row["policy"] != "dip"}
     columns = ["name", "size_kib", "policy", "throttle", "leaders", "benchmark",
-               "workload", "cycles", "instructions", "checksum", "ipc",
+               "workload", "cycles", "instructions", "checksum", "l2_hits", "l2_misses", "ipc",
                "lru_cycles", "bip_cycles", "speedup_vs_lru", "speedup_vs_bip"]
     for row in rows:
         row["ipc"] = row["instructions"] / row["cycles"] if row["cycles"] else ""
@@ -216,10 +235,14 @@ def main():
     parser.add_argument("--config", action="append", help="Run only the named configuration (repeatable)")
     parser.add_argument("--benchmark", action="append", choices=BENCHMARKS,
                         help="Run only the named benchmark (repeatable; default: all)")
+    parser.add_argument("--thrash-new-iterations", type=int,
+                        help="Override thrash_new iteration count at compile time (e.g. 10)")
     parser.add_argument("--prepare-only", action="store_true", help="Compile and verify benchmarks only")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.thrash_new_iterations is not None and args.thrash_new_iterations < 1:
+        parser.error("--thrash-new-iterations must be positive")
     configs = configurations()
     known = {c["name"] for c in configs}
     if args.config:
@@ -231,7 +254,7 @@ def main():
     if shutil.disk_usage(output).free < 100 * 1024 * 1024:
         raise RuntimeError(f"Less than 100 MiB free in {output}")
     selected = tuple(name for name in BENCHMARKS if not args.benchmark or name in args.benchmark)
-    benchmarks = prepare(output, selected)
+    benchmarks = prepare(output, selected, args.thrash_new_iterations)
     metadata = identity(benchmarks)
     manifest = output / "manifest.json"
     if manifest.exists():

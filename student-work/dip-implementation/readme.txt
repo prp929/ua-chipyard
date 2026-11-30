@@ -2,6 +2,52 @@
 ECE 462/562 PROJECT: 4-TIER L2 CACHE INSERTION POLICY EVALUATION (BASELINE vs. LRU vs. BIP vs. DIP)
 ================================================================================
 
+QUICK START (EXACT COMMANDS)
+--------------------------------------------------------------------------------
+1) Start the course container from the repository root on the host:
+  docker compose run --rm chipyard
+
+2) Inside the container, initialize the sweep setup:
+  cd /workspace/chipyard
+  source env.sh
+  bash /workspace/student-work/dip-implementation/setup_sweep.sh
+
+3) Run the currently recommended sweep (thrash_new across all cache configs):
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/thrash-new \
+    --jobs 2 --benchmark thrash_new
+
+   Optional faster mode (reduce thrash_new iterations to 10):
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/thrash-new-it10 \
+    --jobs 2 --benchmark thrash_new --thrash-new-iterations 10
+
+4) Optional: run the full 9-benchmark sweep:
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/full --jobs 2
+
+CURRENT CONFIGURATIONS AND OUTPUT METRICS
+--------------------------------------------------------------------------------
+Configurations currently swept:
+  - 13 total at 256 KiB L2:
+      * 1 x LRU (L2SweepLRU256)
+      * 3 x BIP (T16/T32/T64)
+      * 9 x DIP (T16/T32/T64 crossed with S16/S32/S64)
+  - All use: 1 bank, 4 ways, 64-byte lines (1,024 sets)
+
+Output files (under --output):
+  - runs/<config>/<benchmark>.log and .json : per-run raw logs and parsed records
+  - build/*.log                             : hardware/software build logs
+  - summary.csv                             : consolidated table for analysis
+  - status.json                             : expected/completed/missing run summary
+  - manifest.json                           : input/version hashes for resume safety
+
+summary.csv columns include:
+  - configuration: name, policy, throttle, leaders, size_kib
+  - timing/perf: cycles, instructions, ipc, speedup_vs_lru, speedup_vs_bip
+  - integrity: checksum
+  - L2 counters: l2_hits, l2_misses (reported per workload from inclusive-cache control registers)
+
 L2 PARAMETER SWEEP (CURRENT PROCEDURE)
 --------------------------------------------------------------------------------
 From the repository root on the host:
@@ -22,13 +68,12 @@ and produce a nonzero exit; the CSV compares each workload to same-size LRU and
 matching-throttle BIP when those references are available. Checksums and retired
 instruction counts are checked across configurations where reported.
 
-The 26 configurations comprise 18 DIP combinations (two capacities, three
-throttles and three dedicated-set counts), six BIP combinations and two LRU
-references. Each runs nine executable benchmarks, for 234 simulator runs.
-All use one bank, four ways and 64-byte cache lines: 256 KiB has 1,024 sets
-and 2 MiB has 8,192. DIP allocates 16, 32 or 64 sets to EACH leader policy,
-separately from the total cache geometry. The BIP counter promotes one in
-every 16, 32 or 64 BIP insertions; it is deterministic, not random.
+The current sweep runs 13 configurations at 256 KiB: nine DIP combinations,
+three BIP combinations and one LRU reference. A full run over all nine
+benchmarks is 117 simulator runs. All configurations use one bank, four ways
+and 64-byte cache lines (1,024 sets at 256 KiB). DIP allocates 16, 32 or 64
+sets to EACH leader policy. The BIP counter promotes one in every 16, 32 or 64
+BIP insertions; it is deterministic, not random.
 
 Resume with the same command and output directory. Input hashes and the
 Chipyard revisions must match; completed runs are revalidated from their logs.
@@ -39,23 +84,30 @@ options do not perform the full sweep. Keep the container running while the
 sweep runs: the patched Chipyard sources and simulator builds are temporary,
 while files under /workspace/student-work persist after it exits.
 
-To run only the new thrash benchmark across all 26 configurations:
+To run only the new thrash benchmark across all 13 configurations:
   python3 /workspace/student-work/dip-implementation/sweep.py \
     --output /workspace/student-work/dip-implementation/sweep-results/thrash-new \
     --jobs 2 --benchmark thrash_new
 
-This runs 26 simulations and records three workload rows per successful
+To run the same sweep with 10 iterations instead of the default 20:
+  python3 /workspace/student-work/dip-implementation/sweep.py \
+    --output /workspace/student-work/dip-implementation/sweep-results/thrash-new-it10 \
+    --jobs 2 --benchmark thrash_new --thrash-new-iterations 10
+
+This runs 13 simulations and records three workload rows per successful
 configuration in summary.csv. It still builds a simulator for each configuration,
 so it can take substantial time. The --benchmark option can be repeated to
 select multiple benchmarks; omit it to run all nine. Use a separate output
 directory for each benchmark selection and resume with the same selection.
 Do not run multiple sweeps simultaneously in the same container.
 
-The workloads are unchanged across sizes. In particular thrash_new has 256,
-320 and 512 KiB fixed working sets, so they do not impose equivalent capacity
-pressure on a 2 MiB L2. Its printed 256 KiB label describes its original
-workload assumptions, not the configured L2 capacity. The cache_suite and
-thrash_new workloads are reported separately even when their names match.
+For cache_suite/thrash_new, summary.csv includes l2_hits and l2_misses per
+workload. These are measured as deltas from cumulative L2 control counters at
+0x2010000 + {0x40, 0x48} and require setup_sweep.sh to apply the counter patch
+before building/running the simulator.
+
+The cache_suite and thrash_new workloads are reported separately even when
+their names match.
 The host volume needs enough free space for the result logs; the hardware
 builds also need substantial container storage and memory.
 

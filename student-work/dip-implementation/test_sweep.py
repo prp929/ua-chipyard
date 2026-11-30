@@ -24,6 +24,19 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(command.call_count, 1)
             self.assertIn(sweep.PROJECT / "benchmarks/thrash_new.c", command.call_args.args[0])
 
+    def test_prepare_passes_thrash_new_iteration_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            binaries = output / "binaries"
+
+            def compile_benchmark(args, log, cwd=None):
+                (binaries / "thrash_new.riscv").touch()
+
+            with patch.object(sweep, "BIN", binaries), \
+                    patch.object(sweep, "command", side_effect=compile_benchmark) as command:
+                sweep.prepare(output, ("thrash_new",), 10)
+            self.assertIn("-DTHRASH_NEW_NUM_ITERATIONS=10", command.call_args.args[0])
+
     def test_benchmark_selection_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
@@ -48,19 +61,19 @@ class SweepTests(unittest.TestCase):
                     patch.object(sweep, "command") as command:
                 self.assertEqual(sweep.main(), 0)
                 self.assertEqual(sweep.main(), 0)
-            prepare.assert_called_with(output, ("thrash_new",))
+            prepare.assert_called_with(output, ("thrash_new",), None)
             command.assert_not_called()
             status = json.loads((output / "status.json").read_text())
-            self.assertEqual(status["expected_runs"], 26)
-            self.assertEqual(status["completed_runs"], 26)
+            self.assertEqual(status["expected_runs"], 13)
+            self.assertEqual(status["completed_runs"], 13)
             with (output / "summary.csv").open(newline="") as stream:
                 rows = list(csv.DictReader(stream))
-            self.assertEqual(len(rows), 78)
+            self.assertEqual(len(rows), 39)
             self.assertEqual({row["benchmark"] for row in rows}, {"thrash_new"})
 
     def test_matrix_has_matching_scala_configs(self):
         configs = sweep.configurations()
-        self.assertEqual(len(configs), 26)
+        self.assertEqual(len(configs), 13)
         scala = (sweep.PROJECT / "L2SweepConfigs.scala").read_text()
         for config in configs:
             throttle = config["throttle"] or 32
@@ -68,10 +81,10 @@ class SweepTests(unittest.TestCase):
             declaration = (f'class {config["name"]} extends L2SweepConfig('
                            f'{config["size_kib"]}, "{config["policy"]}", {throttle}, {leaders})')
             self.assertIn(declaration, scala)
-        self.assertEqual(sum(c["policy"] == "dip" for c in configs), 18)
-        self.assertEqual(sum(c["policy"] == "bip" for c in configs), 6)
-        self.assertEqual(sum(c["policy"] == "lru" for c in configs), 2)
-        self.assertEqual(len(configs) * 9, 234)
+        self.assertEqual(sum(c["policy"] == "dip" for c in configs), 9)
+        self.assertEqual(sum(c["policy"] == "bip" for c in configs), 3)
+        self.assertEqual(sum(c["policy"] == "lru" for c in configs), 1)
+        self.assertEqual(len(configs) * 9, 117)
 
     def test_leader_set_formula(self):
         for sets in (1024, 8192):
@@ -122,6 +135,8 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[0]["workload"], "cache_suite:THRASH_5WAY")
         self.assertEqual(rows[0]["checksum"], "1563854704640")
+        self.assertIsNone(rows[0]["l2_hits"])
+        self.assertIsNone(rows[0]["l2_misses"])
         new_rows = sweep.parse_result("thrash_new", text)
         self.assertTrue(new_rows[0]["workload"].startswith("thrash_new:"))
 
@@ -139,6 +154,37 @@ class SweepTests(unittest.TestCase):
         rows = sweep.parse_result("isp_bench", text + "\nCHECKSUM,42\nVerilog $finish\n")
         self.assertEqual(len(rows), 5)
         self.assertTrue(all(r["checksum"] == "42" for r in rows))
+
+    def test_parse_cache_metrics_with_l2_counters(self):
+        text = """
+Benchmark: THRASH_5WAY
+====================================
+Cycles:              100
+Instructions:        50
+Checksum:            1
+L2 hits:             7
+L2 misses:           3
+Benchmark: FIT_4WAY
+====================================
+Cycles:              200
+Instructions:        100
+Checksum:            2
+L2 hits:             8
+L2 misses:           4
+Benchmark: STREAM_512KB
+====================================
+Cycles:              300
+Instructions:        150
+Checksum:            3
+L2 hits:             9
+L2 misses:           5
+FINAL CHECKSUM: 0
+BENCHMARK COMPLETE
+Verilog $finish
+"""
+        rows = sweep.parse_result("thrash_new", text)
+        self.assertEqual([r["l2_hits"] for r in rows], [7, 8, 9])
+        self.assertEqual([r["l2_misses"] for r in rows], [3, 4, 5])
 
     def test_summary_does_not_accept_modified_log(self):
         with tempfile.TemporaryDirectory() as tmp:

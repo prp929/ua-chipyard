@@ -6,6 +6,9 @@
 #define CACHE_SIZE_BYTES (256 * 1024)
 #define THRASH_SIZE_BYTES (320 * 1024)
 #define STREAM_SIZE_BYTES (512 * 1024)
+#define L2_CTRL_BASE      0x2010000UL
+#define L2_HITS_ADDR      (L2_CTRL_BASE + 0x40UL)
+#define L2_MISSES_ADDR    (L2_CTRL_BASE + 0x48UL)
 
 #define NUM_ITERATIONS 1
 #define WORDS_PER_LINE (CACHE_LINE_BYTES / sizeof(uint64_t))
@@ -43,7 +46,14 @@ typedef struct {
     uint64_t cycles;
     uint64_t instructions;
     uint64_t checksum;
+    uint64_t l2_hits;
+    uint64_t l2_misses;
 } benchmark_result_t;
+
+static inline uint64_t read_l2_counter(uintptr_t addr)
+{
+    return *(volatile uint64_t *)addr;
+}
 
 /* Initialize memory outside the measured region */
 static void initialize_buffer(void)
@@ -107,19 +117,29 @@ static benchmark_result_t measure(uint64_t (*workload)(void))
     uint64_t end_cycles;
     uint64_t start_inst;
     uint64_t end_inst;
+    uint64_t start_l2_hits;
+    uint64_t end_l2_hits;
+    uint64_t start_l2_misses;
+    uint64_t end_l2_misses;
 
 
     start_cycles = read_cycles();
     start_inst = read_instret();
+    start_l2_hits = read_l2_counter(L2_HITS_ADDR);
+    start_l2_misses = read_l2_counter(L2_MISSES_ADDR);
 
     result.checksum = workload();
 
     end_cycles = read_cycles();
     end_inst = read_instret();
+    end_l2_hits = read_l2_counter(L2_HITS_ADDR);
+    end_l2_misses = read_l2_counter(L2_MISSES_ADDR);
 
 
     result.cycles = end_cycles - start_cycles;
     result.instructions = end_inst - start_inst;
+    result.l2_hits = end_l2_hits - start_l2_hits;
+    result.l2_misses = end_l2_misses - start_l2_misses;
 
     return result;
 }
@@ -180,6 +200,16 @@ static void print_result(
 
     printf("Checksum:            ");
     print_uint64(result.checksum);
+    printf("\n");
+    fflush(stdout);
+
+    printf("L2 hits:             ");
+    print_uint64(result.l2_hits);
+    printf("\n");
+    fflush(stdout);
+
+    printf("L2 misses:           ");
+    print_uint64(result.l2_misses);
     printf("\n");
     fflush(stdout);
 }

@@ -1,0 +1,107 @@
+diff --git a/design/craft/inclusivecache/src/Control.scala b/design/craft/inclusivecache/src/Control.scala
+index 79b24b6..3cb4c58 100644
+--- a/design/craft/inclusivecache/src/Control.scala
++++ b/design/craft/inclusivecache/src/Control.scala
+@@ -38,6 +38,8 @@ class InclusiveCacheControl(outer: InclusiveCache, control: InclusiveCacheContro
+       val flush_req = Decoupled(UInt(64.W))
+       val invalidate_req = Output(Bool()) // Don't release block to main memory, just clear from directory
+       val flush_resp = Input(Bool())
++      val l2_hits = Input(UInt(64.W))
++      val l2_misses = Input(UInt(64.W))
+     })
+     // Flush directive
+     val flushInValid   = RegInit(false.B)
+@@ -111,9 +113,17 @@ class InclusiveCacheControl(outer: InclusiveCache, control: InclusiveCacheContro
+     val lgBlockBytesR = RegField.r(8, log2Ceil(outer.cache.blockBytes).U, RegFieldDesc("lgBlockBytes",
+       "Base-2 logarithm of the bytes per cache block", reset=Some(log2Ceil(outer.cache.blockBytes))))
+ 
++    val l2HitsR = RegField.r(64, io.l2_hits,
++      RegFieldDesc("L2Hits", "Cumulative inclusive L2 directory hits"))
++    val l2MissesR = RegField.r(64, io.l2_misses,
++      RegFieldDesc("L2Misses", "Cumulative inclusive L2 directory misses"))
++
+     val regmap = ctrlnode.regmap(
+       0x000 -> RegFieldGroup("Config", Some("Information about the Cache Configuration"), Seq(banksR, waysR, lgSetsR, lgBlockBytesR)),
++      0x040 -> RegFieldGroup("Counters", Some("Inclusive L2 hit/miss counters"), Seq(
++        l2HitsR,
++        l2MissesR)),
+       0x200 -> (if (control.beatBytes >= 8) Seq(flush64) else Nil),
+       0x240 -> Seq(flush32),
+       0x280 -> (if (control.beatBytes >= 8) Seq(invalidate64) else Nil),
+diff --git a/design/craft/inclusivecache/src/Directory.scala b/design/craft/inclusivecache/src/Directory.scala
+index 0f51e24..ce34a10 100644
+--- a/design/craft/inclusivecache/src/Directory.scala
++++ b/design/craft/inclusivecache/src/Directory.scala
+@@ -58,6 +58,8 @@ class Directory(params: InclusiveCacheParameters) extends Module
+     val read   = Flipped(Valid(new DirectoryRead(params))) // sees same-cycle write
+     val result = Valid(new DirectoryResult(params))
+     val ready  = Bool() // reset complete; can enable access
++    val hit_count = Output(UInt(64.W))
++    val miss_count = Output(UInt(64.W))
+   })
+ 
+   val codeBits = new DirectoryEntry(params).getWidth
+@@ -144,6 +146,15 @@ class Directory(params: InclusiveCacheParameters) extends Module
+   params.ccover(ren2 && setQuash && tagMatch, "DIRECTORY_HIT_BYPASS", "Bypassing write to a directory hit")
+   params.ccover(ren2 && setQuash && !tagMatch && wayMatch, "DIRECTORY_EVICT_BYPASS", "Bypassing a write to a directory eviction")
+ 
++  val hitCount = RegInit(0.U(64.W))
++  val missCount = RegInit(0.U(64.W))
++  when (ren2) {
++    when (result_hit) { hitCount := hitCount + 1.U }
++      .otherwise { missCount := missCount + 1.U }
++  }
++  io.hit_count := hitCount
++  io.miss_count := missCount
++
+   // --------------------------------------------------------------------------
+   // Stage 2: BIP & DIP Set Dueling Logic
+   // --------------------------------------------------------------------------
+diff --git a/design/craft/inclusivecache/src/InclusiveCache.scala b/design/craft/inclusivecache/src/InclusiveCache.scala
+index aa98e4b..ced7ce8 100644
+--- a/design/craft/inclusivecache/src/InclusiveCache.scala
++++ b/design/craft/inclusivecache/src/InclusiveCache.scala
+@@ -177,6 +177,19 @@ class InclusiveCache(
+         sched.io.resp.ready := true.B
+       }}
+     }
++
++    if (ctrls.nonEmpty) {
++      if (ctrls.size > 1) {
++        ctrls.zip(mods).foreach { case (ctrl, sched) =>
++          ctrl.module.io.l2_hits := sched.io.l2_hits
++          ctrl.module.io.l2_misses := sched.io.l2_misses
++        }
++      } else {
++        val totalHits = mods.map(_.io.l2_hits).reduce(_ +& _)
++        val totalMisses = mods.map(_.io.l2_misses).reduce(_ +& _)
++        ctrls.head.module.io.l2_hits := totalHits(63, 0)
++        ctrls.head.module.io.l2_misses := totalMisses(63, 0)
++      }
++    }
+ 
+     def json = s"""{"banks":[${mods.map(_.json).mkString(",")}]}"""
+   }
+diff --git a/design/craft/inclusivecache/src/Scheduler.scala b/design/craft/inclusivecache/src/Scheduler.scala
+index 9a3fabf..96c837e 100644
+--- a/design/craft/inclusivecache/src/Scheduler.scala
++++ b/design/craft/inclusivecache/src/Scheduler.scala
+@@ -33,6 +33,8 @@ class InclusiveCacheBankScheduler(params: InclusiveCacheParameters) extends Modu
+     // Control port
+     val req = Flipped(Decoupled(new SinkXRequest(params)))
+     val resp = Decoupled(new SourceXRequest(params))
++    val l2_hits = Output(UInt(64.W))
++    val l2_misses = Output(UInt(64.W))
+   })
+ 
+   val sourceA = Module(new SourceA(params))
+@@ -355,6 +357,9 @@ class InclusiveCacheBankScheduler(params: InclusiveCacheParameters) extends Modu
+   sourceC.io.evict_safe := sourceD.io.evict_safe
+   sinkD  .io.grant_safe := sourceD.io.grant_safe
+ 
++  io.l2_hits := directory.io.hit_count
++  io.l2_misses := directory.io.miss_count
++
+   private def afmt(x: AddressSet) = s"""{"base":${x.base},"mask":${x.mask}}"""
+   private def addresses = params.inner.manager.managers.flatMap(_.address).map(afmt _).mkString(",")
+   private def setBits = params.addressMapping.drop(params.offsetBits).take(params.setBits).mkString(",")
