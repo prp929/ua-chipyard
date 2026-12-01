@@ -153,15 +153,16 @@ class Directory(params: InclusiveCacheParameters) extends Module
   val is_pure_bip = (policy == "bip").B
   val is_dip_mode = (!is_pure_lru && !is_pure_bip)
 
-  // BIP throttle: 5-bit counter
-  val bip_counter = RegInit(0.U(5.W))
+  val bip_counter = RegInit(0.U(log2Ceil(params.micro.bipThrottle).W))
 
-  // Set Dueling:
-  // Dedicated LRU sets (32 sets): set[9:5] === set[4:0]
-  // Dedicated BIP sets (32 sets): set[9:5] === ~set[4:0]
-  // Follower sets (960 sets): !is_lru_set && !is_bip_set
-  val is_lru_set = if (params.setBits >= 10) (set(9, 5) === set(4, 0)) else true.B
-  val is_bip_set = if (params.setBits >= 10) (set(9, 5) === (~set(4, 0))(4, 0)) else false.B
+  // One leader of each policy per equal-sized interval of sets.
+  val leader_interval = params.cache.sets / params.micro.leaderSets
+  val leader_slot_bits = log2Ceil(leader_interval)
+  val leader_slot_mask = (leader_interval - 1).U
+  val leader_slot = set & leader_slot_mask
+  val leader_offset = (set >> leader_slot_bits) & leader_slot_mask
+  val is_lru_set = leader_slot === leader_offset
+  val is_bip_set = leader_slot === (leader_offset ^ leader_slot_mask)
 
   // 10-bit saturating counter PSEL, initialized to 512
   val psel = RegInit(512.U(10.W))
@@ -194,11 +195,11 @@ class Directory(params: InclusiveCacheParameters) extends Module
       // On an eviction / insertion:
       when (use_bip) {
         bip_counter := bip_counter + 1.U
-        when (bip_counter === 31.U) {
-          // Insert at MRU with probability 1/32
+        when (bip_counter === (params.micro.bipThrottle - 1).U) {
+          // Insert at MRU once per throttle interval.
           lru_state(set) := lru_logic.get_next_state(current_lru_state, victimWay)
         } .otherwise {
-          // Insert at LRU with probability 31/32: state unchanged (retains LRU position)
+          // Otherwise retain the LRU position.
           lru_state(set) := current_lru_state
         }
       } .otherwise {

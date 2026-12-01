@@ -121,11 +121,16 @@ case class InclusiveCacheMicroParameters(
   dirReg:     Boolean = false,
   innerBuf:   InclusiveCachePortParameters = InclusiveCachePortParameters.fullC, // or none
   outerBuf:   InclusiveCachePortParameters = InclusiveCachePortParameters.full,   // or flowAE
-  policy:     String = "dip")
+  policy:     String = "dip",
+  bipThrottle: Int = 32,
+  leaderSets: Int = 32)
 {
   require (writeBytes > 0 && isPow2(writeBytes))
   require (memCycles > 0)
   require (portFactor >= 2) // for inner RMW and concurrent outer Relase + Grant
+  require (Set("lru", "bip", "dip").contains(policy.toLowerCase))
+  require (bipThrottle >= 2 && isPow2(bipThrottle))
+  require (leaderSets > 0 && isPow2(leaderSets))
 }
 
 case class InclusiveCacheControlParameters(
@@ -142,6 +147,8 @@ case class InclusiveCacheParameters(
 {
   require (cache.ways > 1)
   require (cache.sets > 1 && isPow2(cache.sets))
+  require (micro.policy.toLowerCase != "dip" ||
+    (cache.sets >= 2 * micro.leaderSets && cache.sets % micro.leaderSets == 0))
   require (micro.writeBytes <= inner.manager.beatBytes)
   require (micro.writeBytes <= outer.manager.beatBytes)
   require (inner.manager.beatBytes <= cache.blockBytes)
