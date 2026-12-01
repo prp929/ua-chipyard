@@ -60,20 +60,28 @@ for cfg in "${CONFIGS[@]}"; do
   build_log="$BUILD_DIR/${cfg}.log"
   run_log="$RUN_DIR/${cfg}.log"
 
+  if [ -f "$run_log" ] && grep -q "BENCHMARK COMPLETE" "$run_log" 2>/dev/null; then
+    echo "[$(date +%T)] [$idx/$total] Skipping completed $cfg (found $run_log)"
+    continue
+  fi
+
   echo ""
   echo "=========================================================="
-  echo "[$(date +%T)] [$idx/$total] Building $cfg"
+  if [ -x "$sim_bin" ] && [ "${REBUILD:-0}" != "1" ]; then
+    echo "[$(date +%T)] [$idx/$total] Using existing simulator $sim_bin"
+  else
+    echo "[$(date +%T)] [$idx/$total] Building $cfg (log: $build_log)..."
+    make -C "$SIM_DIR" "CONFIG=$cfg" -j"$JOBS" >"$build_log" 2>&1
+    echo "[$(date +%T)] [$idx/$total] Build finished for $cfg"
+  fi
   echo "=========================================================="
-  make -C "$SIM_DIR" "CONFIG=$cfg" -j"$JOBS" 2>&1 | tee "$build_log"
 
   if [ ! -x "$sim_bin" ]; then
     echo "ERROR: Simulator binary missing: $sim_bin" >&2
     exit 1
   fi
 
-  echo "=========================================================="
   echo "[$(date +%T)] [$idx/$total] Running cache_suite ($ITERATIONS iters) on $cfg"
-  echo "=========================================================="
   "$sim_bin" "$BENCH_BIN" 2>&1 | tee "$run_log"
 done
 
