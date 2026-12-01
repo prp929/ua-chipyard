@@ -8,26 +8,28 @@ patch="$project/patches/inclusive-cache-combined.patch"
 counter_patch="$project/patches/inclusive-cache-counters.patch"
 config="$chipyard/generators/chipyard/src/main/scala/config/L2SweepConfigs.scala"
 
-if git -C "$cache" apply --check "$patch"; then
-    git -C "$cache" apply "$patch"
-elif git -C "$cache" apply --reverse --check "$patch"; then
-    echo "L2 sweep patch is already applied."
+if git -C "$cache" apply --ignore-space-change --recount --reverse --check "$counter_patch" 2>/dev/null; then
+    echo "L2 sweep and counter patches are already applied."
 else
-    echo "ERROR: L2 sources differ from the expected clean or patched state." >&2
-    exit 1
-fi
+    if git -C "$cache" apply --check "$patch" 2>/dev/null; then
+        git -C "$cache" apply "$patch"
+    elif git -C "$cache" apply --reverse --check "$patch" 2>/dev/null; then
+        echo "L2 sweep patch is already applied."
+    else
+        echo "ERROR: L2 sources differ from the expected clean or patched state." >&2
+        exit 1
+    fi
 
-if git -C "$cache" apply --ignore-space-change --recount --check "$counter_patch"; then
-    git -C "$cache" apply --ignore-space-change --recount "$counter_patch"
-elif git -C "$cache" apply --ignore-space-change --recount --reverse --check "$counter_patch"; then
-    echo "L2 counter patch is already applied."
-else
-    echo "ERROR: L2 counter sources differ from the expected clean or patched state." >&2
-    exit 1
+    if git -C "$cache" apply --ignore-space-change --recount --check "$counter_patch" 2>/dev/null; then
+        git -C "$cache" apply --ignore-space-change --recount "$counter_patch"
+    else
+        echo "ERROR: L2 counter sources differ from the expected clean or patched state." >&2
+        exit 1
+    fi
 fi
 
 if [ -e "$config" ] || [ -L "$config" ]; then
-    if [ "$(readlink -f "$config")" != "$project/L2SweepConfigs.scala" ]; then
+    if [ "$(readlink -f "$config")" != "$(readlink -f "$project/L2SweepConfigs.scala")" ]; then
         echo "ERROR: refusing to replace $config." >&2
         exit 1
     fi
