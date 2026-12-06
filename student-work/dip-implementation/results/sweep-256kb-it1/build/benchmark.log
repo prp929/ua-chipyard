@@ -1,0 +1,1 @@
+/workspace/chipyard/.conda-env/riscv-tools/bin/../lib/gcc/riscv64-unknown-elf/13.2.0/../../../../riscv64-unknown-elf/bin/ld: warning: /workspace/chipyard/student-work/dip-implementation/benchmarks/cache_suite.riscv has a LOAD segment with RWX permissions

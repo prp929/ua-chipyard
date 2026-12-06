@@ -1,0 +1,53 @@
+[INIT] Cache Suite benchmark started.
+
+L2 CACHE INSERTION POLICY BENCHMARK
+L2 capacity:         256 KB
+Cache line size:     64 bytes
+Iterations:          20
+[WORKLOAD] Running THRASH_5WAY...
+
+====================================
+Benchmark: THRASH_5WAY
+====================================
+Cycles:              2735361
+Instructions:        409694
+Memory accesses:     102400
+IPC (x1000):         149
+Cycles/access:       26
+Checksum:            31277094092800
+L2 hits:             51324
+L2 misses:           62693
+[WORKLOAD] Running FIT_4WAY...
+
+====================================
+Benchmark: FIT_4WAY
+====================================
+Cycles:              1876687
+Instructions:        327774
+Memory accesses:     81920
+IPC (x1000):         174
+Cycles/access:       22
+Checksum:            25021339729920
+L2 hits:             68169
+L2 misses:           21686
+[WORKLOAD] Running STREAM_512KB...
+
+====================================
+Benchmark: STREAM_512KB
+====================================
+Cycles:              4413769
+Instructions:        655454
+Memory accesses:     163840
+IPC (x1000):         148
+Cycles/access:       26
+Checksum:            50045363814400
+L2 hits:             79431
+L2 misses:           103148
+
+====================================
+FINAL CHECKSUM: 43120937287680
+BENCHMARK COMPLETE
+====================================
+%Warning: System has stack size 8192 kb which may be too small; suggest 'ulimit -c 12193' or larger
+[UART] UART0 is here (stdin/stdout).
+- /workspace/chipyard/sims/verilator/generated-src/chipyard.harness.TestHarness.L2SweepBIP256T64/gen-collateral/TestDriver.v:158: Verilog $finish
